@@ -1,12 +1,39 @@
 # MangaHub — Technical Report (draft)
 
 > Draft. Sections marked **[B]** are written by member B, **[C]** together.
-> Every number here comes from `notes/test-log.md`; re-check after the real catalog is merged.
+> Every number here comes from `notes/test-log.md`. A's first runs used a stub catalog on Linux;
+> B re-ran them with the real catalog on Windows (same results, see the B sections of the log).
 
 ## 1. System Architecture **[B]**
 
-_Architecture diagram with real ports: TUI → Gin :8080 (HTTP + /ws), TCP :9090, UDP :9091;
-Gin → gRPC catalog :9092; backend.db (users, user_library) and catalog.db (manga)._
+```
+   TUI #1, #2, ... (cmd/tui, tview)
+        |HTTP     |TCP      |UDP      |WebSocket
+        |JSON     |lines    |dgrams   |JSON frames
+        v         v         v         v
+   +------------------------------------------+
+   | Backend (cmd/backend, Gin)               |----> backend.db: users, user_library
+   |  :8080 REST + GET /ws   :9090 TCP sync   |
+   |  :9091 UDP alerts                        |
+   +-------------------+----------------------+
+                       | gRPC, 2 s deadline per call   (optional Redis in front of GetManga)
+                       v
+   +------------------------------------------+
+   | Catalog Service (cmd/catalog, grpc-go)   |----> catalog.db: manga, manga_genres
+   |  :9092 SearchManga/GetManga/UpdateChapters|
+   +------------------------------------------+
+```
+
+Three programs run separately: `cmd/catalog`, `cmd/backend` and any number of `cmd/tui`. Ports
+come from environment variables with the defaults shown. Each SQLite file has one owner: the
+backend never opens `catalog.db` and asks for `total_chapters` over gRPC; the TUI has no database
+and never talks to the catalog. The user id always comes from the verified JWT.
+
+After login the TUI opens a TCP session (JWT as first line, gets a `session_id` that it sends back
+as `X-Session-ID` on HTTP calls), subscribes to UDP alerts, and opens the WebSocket with the JWT in
+the `Authorization` header. Ctrl+L closes all three. Each network client runs in its own goroutine
+and only `app.QueueUpdateDraw` touches widgets; the UI tests run under `-race` on a tcell
+simulation screen to check this.
 
 ## 2. Why These Technologies?
 
@@ -63,7 +90,46 @@ Gin → gRPC catalog :9092; backend.db (users, user_library) and catalog.db (man
 
 ### WebSocket — live chat **[B]**
 
-### gRPC — Gin ↔ Catalog Service **[B]** (fault numbers below are from member A's tests)
+- **Feature.** F05, Discussion screen (F4): `general` plus one room per manga; messages arrive while
+  the user types.
+- **Data flow.** `GET /ws` checks the JWT before the upgrade (bad token → 401, no socket). One hub
+  goroutine owns all rooms and each client's current room, so there is no shared map or mutex. Each
+  connection has a read goroutine and exactly one write goroutine (gorilla allows one writer) fed by
+  a 32-message channel. For `chat` the hub takes `from` from the token, checks 1-500 characters and
+  the room, and sends to that room only.
+- **Why WebSocket.** Chat is many-to-many and pushed by the server, unlike TCP sync (one user's own
+  sessions). It starts as HTTP on the same port, so it reuses Gin and the JWT check, and frames carry
+  whole messages, so no newline framing.
+- **What can fail.** A killed TUI (`close 1006`) is removed and the room sees "left" (tested live).
+  A frozen peer is dropped after 60 s without a pong (ping every 50 s). A slow reader fills its
+  buffer and is dropped instead of blocking the room. The TUI reconnects and rejoins its room, but
+  there is no history. The JWT used to go in `?token=`, which Gin's request log printed in full; the
+  TUI now uses the header.
+
+### gRPC — Gin ↔ Catalog Service **[B]**
+
+- **Feature.** F02 search/details, F03 (`total_chapters` for validation) and F04 (`UpdateChapters`)
+  use three unary RPCs from `proto/catalog.proto`; stubs are generated and committed.
+- **Data flow.** The catalog runs as its own process with `catalog.db` (36 manga, seeded only when
+  empty). Every call from the backend has a 2 s deadline, which travels with the request, so the
+  server stops work too (tested). `UpdateChapters` is one conditional `UPDATE ... WHERE
+  total_chapters < ?`, so concurrent releases never lower the count (20 at once tested).
+
+  | Situation | gRPC status | HTTP |
+  | --- | --- | --- |
+  | empty id, new total ≤ current | `InvalidArgument` | 400 |
+  | unknown id | `NotFound` | 404 |
+  | DB error, panic | `Internal` (no details sent) | 500 |
+  | catalog stopped / frozen | `Unavailable` / `DeadlineExceeded` | 503 |
+
+- **Why gRPC.** The `.proto` file is the typed contract between two members' processes (a contract
+  test runs A's client against B's server); status codes and deadlines are built in, which is what
+  the "catalog down" case needs.
+- **What can fail.** Stopped catalog → 503 at once (12 ms Linux, 2 ms Windows). Frozen catalog →
+  503 after the deadline (2012 ms, Linux only, no SIGSTOP on Windows). Restarted catalog → works
+  again without restarting the backend (3 ms). D1: on Windows the first call after start can time
+  out because grpc-go's `dns` resolver waits for a TXT lookup; `127.0.0.1` instead of `localhost`
+  avoids it (3 ms). Plaintext, no retries.
 
 ### Redis (optional F07) — cache-aside for `GET /api/manga/:id`
 
@@ -125,9 +191,38 @@ Admin (curl)     Gin backend                 Catalog (gRPC)        Subscribed TU
 | gRPC recovery | restart catalog | 200, no backend restart | 200 in 11 ms |
 | Redis | MISS → HIT → release → MISS | new count after release | as expected (miniredis test) |
 | Redis down | Redis stopped | still 200 | 200 from gRPC |
-| WebSocket **[B]** | | | |
+| gRPC (real catalog) | stop / restart catalog on Windows, backend untouched | 503 fast, then 200 | 503 in 2 ms; 200 in 3 ms |
+| TCP via TUI | A presses `+`; B same user, C other user | only B redraws | B in 41 ms, `pushed to 1 session(s)` |
+| UDP via TUI | release; A, B subscribed, C logged out | A, B show alert | `sent to 2/2`, C nothing |
+| WebSocket | forged token / room isolation / killed client | 401 / no cross-room / removed | as expected, chat keeps working |
 
 ## 4. Challenges, Reflection & Contributions **[C]**
 
 _Real defect (symptom → cause → fix → retest) from `notes/defects.md`; limitations; contributions;
 three AI-assisted interactions from `notes/ai-log.md`, at least one verified/corrected/rejected._
+
+> Draft of member B's parts. A adds theirs; then we pick the main defect.
+
+**Real defect (candidate D3, B).** *Symptom:* after Ctrl+L a release still reached that TUI's
+UDP port; Ctrl+C was fine. *Cause:* logout cancels the UDP client and then clears the JWT; the
+client read the token only when building `unsubscribe`, got an empty one, and the server kept the
+address for 90 s. *Fix:* `unsubscribe` reuses the token of the last `subscribe`. *Retest:* a unit
+test clears the token before cancelling; the UI logout test and the live log (`unsubscribe` right
+after logout) confirm it. Other candidates: D1 (DNS TXT delay, above) and D5 (TCP auth line without
+`\n` accepted after the timeout, which makes the TCP paragraph's "closed after 5 s" only partly
+true until fixed).
+
+**Limitations (B).** No chat history; UDP alerts are not resent; TUI flows were tested on a
+simulation screen against the live backend, the real console only for start-up, login and Ctrl+C
+(checklist in `notes/test-log.md`); no TLS anywhere.
+
+**Contributions.** *B:* Catalog Service, the whole TUI with its four network clients, the WebSocket
+hub, their tests and the live end-to-end test, report sections 1, WebSocket and gRPC.
+*A:* _(A to write)_
+
+**AI-assisted work (B, full list in `notes/ai-log.md`).**
+1. *Corrected:* AI-written UI tests called `t.Fatalf` inside the tview event loop and hung when an
+   assertion failed; found with a goroutine dump, fixed by asserting outside the loop.
+2. *Caught by our test:* the AI's first UDP client caused D3.
+3. *Verification decision:* for D1 the AI first blamed a firewall prompt; we checked grpc-go logs
+   and timed the DNS query before accepting a cause, and measured both fixes.
