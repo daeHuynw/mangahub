@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
@@ -55,6 +56,7 @@ type App struct {
 	alerts   alertState // UDP chapter alerts (event loop only)
 	chat     chatState  // WebSocket discussion (event loop only)
 	done     chan struct{}
+	stopOnce sync.Once // Stop may be called more than once (tests do)
 }
 
 // Option customises an App (used by tests to inject a simulation screen).
@@ -135,7 +137,7 @@ func (a *App) post(f func()) {
 }
 
 // Stop ends Run; safe to call from any goroutine.
-func (a *App) Stop() { a.tv.Stop() }
+func (a *App) Stop() { a.stopOnce.Do(a.tv.Stop) }
 
 // runAsync is the ONLY way screens perform network I/O: work runs in a new
 // goroutine with a bounded context, then done runs in the event loop via
