@@ -8,6 +8,7 @@ package tcpsync
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -220,6 +221,7 @@ func (s *Server) handle(conn net.Conn) {
 	}
 	sc := bufio.NewScanner(conn)
 	sc.Buffer(make([]byte, 4096), maxLineBytes)
+	sc.Split(scanLines) // only '\n'-terminated lines count as messages
 
 	// 1) First line must authenticate within AuthTimeout.
 	conn.SetReadDeadline(time.Now().Add(AuthTimeout))
@@ -261,6 +263,18 @@ func (s *Server) handle(conn net.Conn) {
 			}
 		}
 	}
+}
+
+// scanLines is bufio.ScanLines without its end-of-input rule. ScanLines
+// returns leftover bytes as a final token when the read ends (EOF or a read
+// deadline), which let an auth line WITHOUT '\n' authenticate right at the
+// 5 s timeout (defect D5). Here an unterminated line is never a message: the
+// framing rule "one JSON object per line" holds for every line, auth included.
+func scanLines(data []byte, atEOF bool) (advance int, token []byte, err error) {
+	if i := bytes.IndexByte(data, '\n'); i >= 0 {
+		return i + 1, bytes.TrimSuffix(data[:i], []byte{'\r'}), nil
+	}
+	return 0, nil, nil // incomplete line: wait for more data; at EOF/error Scan stops
 }
 
 func writeNow(conn net.Conn, ev Event) {

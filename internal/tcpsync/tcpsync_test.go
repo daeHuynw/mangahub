@@ -4,7 +4,11 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
+	"os"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -192,6 +196,54 @@ func TestConcurrentSends(t *testing.T) {
 			if _, ok := c.read(time.Second); !ok {
 				t.Fatalf("session %s missing event %d", c.sid, i)
 			}
+		}
+	}
+}
+
+// errReader returns data once, then err (like a read deadline firing).
+type errReader struct {
+	data []byte
+	err  error
+}
+
+func (r *errReader) Read(p []byte) (int, error) {
+	if len(r.data) == 0 {
+		return 0, r.err
+	}
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	return n, nil
+}
+
+func scanAll(r io.Reader) []string {
+	sc := bufio.NewScanner(r)
+	sc.Split(scanLines)
+	var out []string
+	for sc.Scan() {
+		out = append(out, sc.Text())
+	}
+	return out
+}
+
+// Defect D5: bufio.ScanLines hands out the leftover bytes as a final token
+// when the read ends (deadline error or EOF), so an auth line without '\n'
+// was accepted after the 5 s timeout. scanLines must never do that.
+func TestScanLinesRequiresNewline(t *testing.T) {
+	auth := `{"type":"auth","token":"alice-1"}`
+	cases := []struct {
+		name string
+		r    io.Reader
+		want []string
+	}{
+		{"deadline error, no newline", &errReader{[]byte(auth), os.ErrDeadlineExceeded}, nil},
+		{"EOF, no newline", strings.NewReader(auth), nil},
+		{"complete line", strings.NewReader(auth + "\n"), []string{auth}},
+		{"CRLF trimmed", strings.NewReader("a\r\nb\n"), []string{"a", "b"}},
+		{"last line unterminated", strings.NewReader("a\nb"), []string{"a"}},
+	}
+	for _, c := range cases {
+		if got := scanAll(c.r); !slices.Equal(got, c.want) {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
 	}
 }
