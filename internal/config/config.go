@@ -28,7 +28,7 @@ func Load() Config {
 		HTTPAddr:       env("HTTP_ADDR", ":8080"),
 		TCPAddr:        env("TCP_ADDR", ":9090"),
 		UDPAddr:        env("UDP_ADDR", ":9091"),
-		CatalogAddr:    env("CATALOG_ADDR", "localhost:9092"),
+		CatalogAddr:    env("CATALOG_ADDR", "127.0.0.1:9092"),
 		BackendDB:      env("BACKEND_DB", "backend.db"),
 		JWTSecret:      env("JWT_SECRET", "dev-secret-change-me"),
 		AdminKey:       env("ADMIN_KEY", "dev-admin-key"),

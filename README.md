@@ -38,7 +38,7 @@ All settings are environment variables with defaults (see `.env.example`):
 | `HTTP_ADDR` | `:8080` | backend (HTTP + `/ws`) |
 | `TCP_ADDR` | `:9090` | backend (progress sync) |
 | `UDP_ADDR` | `:9091` | backend (chapter alerts) |
-| `CATALOG_ADDR` | `localhost:9092` | backend → catalog |
+| `CATALOG_ADDR` | `127.0.0.1:9092` | backend → catalog |
 | `CATALOG_LISTEN` / `CATALOG_DB` | `:9092` / `catalog.db` | catalog |
 | `BACKEND_DB` | `backend.db` | backend |
 | `JWT_SECRET` | dev value | backend (HS256, tokens valid 24 h) |

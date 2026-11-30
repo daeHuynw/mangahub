@@ -23,11 +23,19 @@ type GRPCCatalog struct {
 
 // DialCatalog creates a lazy client: it does not fail if the catalog is down
 // at startup; individual calls return ErrCatalogUnavailable instead.
+//
+// WithDisableServiceConfig: for a host name (e.g. localhost:9092) grpc-go's
+// DNS resolver otherwise also looks up the TXT record _grpc_config.<host> and
+// waits for it before using any address. On networks where that query times
+// out, the first RPC spent its whole deadline resolving and returned 503
+// (defect D1). We use no service config, so the lookup is skipped.
 func DialCatalog(addr string, timeout time.Duration) (*GRPCCatalog, error) {
 	if timeout <= 0 {
 		timeout = 2 * time.Second
 	}
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.NewClient(addr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDisableServiceConfig())
 	if err != nil {
 		return nil, fmt.Errorf("grpc client %s: %w", addr, err)
 	}

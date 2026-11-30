@@ -5,7 +5,7 @@ Format: symptom → cause → fix → retest. Candidates for REPORT section 4.
 ## D1. First catalog request after backend start fails with 503 (Windows)
 
 Found by: member B, 2026-11-18, during the B4 end-to-end run. Owner of the code path: member A
-(`internal/api/catalog_client.go`, `CATALOG_ADDR`). **Status: open, needs A's decision.**
+(`internal/api/catalog_client.go`, `CATALOG_ADDR`). **Status: fixed by A (options c + a).**
 
 **Symptom.** Right after `cmd/backend` starts, the first request that needs the catalog returns
 503 after exactly 2 s (`DeadlineExceeded`). The next request works in ~2 ms. Reproduced 3 times
@@ -43,6 +43,15 @@ catch it because they all dial `127.0.0.1:<port>`.
 
 Suggested: (c) in code, plus (a) as the default in `.env.example` / contracts. Retest: restart the
 backend, first `GET /api/manga/:id` must be 200 well under 2 s.
+
+**Fix (A, applied).** (c) `DialCatalog` passes `grpc.WithDisableServiceConfig()`, so the resolver no
+longer waits for the TXT record; (a) the default `CATALOG_ADDR` is now `127.0.0.1:9092` in
+`internal/config`, `.env.example`, README and contracts.
+
+**Retest.** New test `TestDialCatalogSkipsTXTLookup` (`internal/api/catalog_dns_test.go`) dials a host
+name through a fake DNS server that answers A queries but never TXT queries, the D1 network.
+Without the fix the first call fails with `DeadlineExceeded` after its whole 1 s deadline; with the
+fix it returns 200 data at once.
 
 ## D2. Update Chapter dialog: after an error the cursor stayed on "Save"
 
@@ -95,7 +104,7 @@ the row matches the last PUT. With the fix removed the same test fails with `cha
 ## D5. TCP auth line without `\n` is accepted after the auth timeout (flaky test)
 
 Found by: member B, 2026-11-18, while running the full `go test -race ./...`. Owner: member A
-(`internal/tcpsync/tcpsync.go`, `handle`). **Status: open, needs A's fix.**
+(`internal/tcpsync/tcpsync.go`, `handle`). **Status: fixed by A (PR #5).**
 
 **Symptom.** `TestMissingNewlineTimesOut` failed once in a full parallel run ("got a reply without a
 newline-terminated auth line") and passed 5/5 when run alone. The server log of a *passing* run still
@@ -119,4 +128,10 @@ first message.
 scanner keeps the read error even when it hands out that final token), or use a split function that
 never returns a token without `\n`. Retest: the existing test, plus checking that the log has no
 `+s1` line.
+
+**Fix (A, applied in PR #5).** `handle` uses its own split function `scanLines`: a token only for a
+line ending in `\n`, never for leftover bytes at EOF or a read error. **Retest.**
+`TestScanLinesRequiresNewline` covers deadline error and EOF without `\n` (no token), a full line,
+CRLF and an unterminated last line; it fails with `bufio.ScanLines` and passes with `scanLines`.
+`TestMissingNewlineTimesOut` passes in the full `go test -race ./...` run.
 
