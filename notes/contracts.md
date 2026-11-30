@@ -23,7 +23,7 @@
 | TCP sync | `TCP_ADDR` | `:9090` |
 | UDP notify | `UDP_ADDR` | `:9091` |
 | Catalog gRPC (server lắng nghe) | `CATALOG_LISTEN` | `:9092` |
-| Catalog gRPC (backend kết nối tới) | `CATALOG_ADDR` | `localhost:9092` |
+| Catalog gRPC (backend kết nối tới) | `CATALOG_ADDR` | `127.0.0.1:9092` |
 | DB backend | `BACKEND_DB` | `backend.db` |
 | DB catalog | `CATALOG_DB` | `catalog.db` |
 | Redis (tuỳ chọn) | `REDIS_ADDR` | `localhost:6379` (rỗng = tắt cache) |

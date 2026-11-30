@@ -10,7 +10,7 @@ func TestLoadDefaults(t *testing.T) {
 		t.Setenv(k, "")
 	}
 	c := Load()
-	if c.HTTPAddr != ":8080" || c.TCPAddr != ":9090" || c.UDPAddr != ":9091" || c.CatalogAddr != "localhost:9092" {
+	if c.HTTPAddr != ":8080" || c.TCPAddr != ":9090" || c.UDPAddr != ":9091" || c.CatalogAddr != "127.0.0.1:9092" {
 		t.Fatalf("unexpected defaults: %+v", c)
 	}
 	if c.CatalogTimeout != 2*time.Second {
