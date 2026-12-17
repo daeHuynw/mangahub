@@ -141,6 +141,7 @@ func newDiscussionView(a *App) *discussionView {
 	// scrolling in it would touch the widget outside the event loop (the race
 	// detector caught exactly that). render() scrolls to the end instead.
 	v.messages.SetBorder(true)
+	v.input.SetPlaceholderTextColor(tcell.ColorLightGray) // readable on the blue field
 	v.input.SetDoneFunc(func(key tcell.Key) {
 		if key == tcell.KeyEnter {
 			v.submit()

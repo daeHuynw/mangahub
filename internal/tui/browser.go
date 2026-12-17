@@ -43,6 +43,7 @@ func newBrowserView(a *App) *browserView {
 		details:  tview.NewTextView().SetDynamicColors(true).SetWordWrap(true),
 		curGenre: allGenres,
 	}
+	v.query.SetPlaceholderTextColor(tcell.ColorLightGray) // readable on the blue field
 	v.query.SetDoneFunc(func(key tcell.Key) {
 		switch key {
 		case tcell.KeyEnter:
