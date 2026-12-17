@@ -12,7 +12,7 @@ TUI ──HTTP/JSON, TCP, UDP, WebSocket──► Backend (Gin) ──gRPC──
 
 ## Prerequisites
 
-- Go 1.25 or later (no C compiler needed: SQLite driver is `modernc.org/sqlite`)
+- Go 1.26 or later (no C compiler needed: SQLite driver is `modernc.org/sqlite`)
 - `curl` and `jq` for the scripts
 - Optional: Redis 6+ for the F07 cache
 - Only to regenerate gRPC stubs: `protoc`, `protoc-gen-go`, `protoc-gen-go-grpc` (`scripts/gen-proto.sh`).

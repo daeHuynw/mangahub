@@ -1,10 +1,13 @@
-# MangaHub — Technical Report (draft)
+# MangaHub — Technical Report
 
-> Draft. Sections marked **[B]** are written by member B, **[C]** together.
-> Every number here comes from `notes/test-log.md`. A's first runs used a stub catalog on Linux;
-> B re-ran them with the real catalog on Windows (same results, see the B sections of the log).
+**Group:** [XX] | **Repository:** [GitHub link]
 
-## 1. System Architecture **[B]**
+**Members:** Nguyễn Đăng Hoan ([student ID], member A) and Nguyen Thai Bao ([student ID], member B)
+
+All measured values come from the runs recorded in `notes/test-log.md`: A's first runs on Linux with
+a stub catalog, then B's re-runs with the real catalog on Windows 11 (same results).
+
+## 1. System Architecture
 
 ```
    TUI #1, #2, ... (cmd/tui, tview)
@@ -88,7 +91,7 @@ simulation screen to check this.
   read; the server logs it and continues (tested: dead receiver does not stop the server). NAT/firewalls can block
   replies; out of scope for localhost.
 
-### WebSocket — live chat **[B]**
+### WebSocket — live chat
 
 - **Feature.** F05, Discussion screen (F4): `general` plus one room per manga; messages arrive while
   the user types.
@@ -106,7 +109,7 @@ simulation screen to check this.
   there is no history. The JWT used to go in `?token=`, which Gin's request log printed in full; the
   TUI now uses the header.
 
-### gRPC — Gin ↔ Catalog Service **[B]**
+### gRPC — Gin ↔ Catalog Service
 
 - **Feature.** F02 search/details, F03 (`total_chapters` for validation) and F04 (`UpdateChapters`)
   use three unary RPCs from `proto/catalog.proto`; stubs are generated and committed.
@@ -196,33 +199,62 @@ Admin (curl)     Gin backend                 Catalog (gRPC)        Subscribed TU
 | UDP via TUI | release; A, B subscribed, C logged out | A, B show alert | `sent to 2/2`, C nothing |
 | WebSocket | forged token / room isolation / killed client | 401 / no cross-room / removed | as expected, chat keeps working |
 
-## 4. Challenges, Reflection & Contributions **[C]**
+## 4. Challenges, Reflection & Contributions
 
-_Real defect (symptom → cause → fix → retest) from `notes/defects.md`; limitations; contributions;
-three AI-assisted interactions from `notes/ai-log.md`, at least one verified/corrected/rejected._
+**Real defect: D5, an auth line without `\n` was accepted (TCP framing).**
+*Symptom.* `TestMissingNewlineTimesOut` failed once in a full parallel `go test -race ./...` run and
+passed 5/5 alone. Even in passing runs the server log showed a session created exactly at the 5 s
+auth timeout (`user 1 +s1`) for a client that never sent `\n`.
+*Cause.* When the read deadline expires, `bufio.ScanLines` returns the bytes still in the buffer as a
+final token even without a newline, so `sc.Scan()` returned the unterminated auth line and the server
+authenticated it. Whether `auth_ok` reached the client before the socket closed was a race, hence the
+flaky test. The framing rule "one JSON object per line" was not enforced for the first message.
+*Fix (A, PR #5).* `handle` uses its own split function `scanLines`, which returns a token only for a
+line ending in `\n`, never for leftover bytes at EOF or after a read error.
+*Retest.* `TestScanLinesRequiresNewline` covers the deadline-error and EOF cases, a full line, CRLF
+and an unterminated last line: it fails with `bufio.ScanLines` and passes with `scanLines`. The full
+`go test -race ./...` passes and the server log shows `sent no auth line: i/o timeout` with no
+session. Other defects with the same symptom → cause → fix → retest record are in
+`notes/defects.md`: D1 (first gRPC call waited 2 s for a DNS TXT lookup on Windows), D3 (logout left
+the UDP subscription alive for 90 s), D2 and D4 (TUI).
 
-> Draft of member B's parts. A adds theirs; then we pick the main defect.
+**Known limitations.** No chat history, so a client that reconnects sees only new messages. UDP
+alerts are not resent; `notified` counts datagrams handed to the OS. TCP events missed while a
+session is disconnected are not replayed (the TUI reloads over HTTP). If the Redis `DEL` fails, a
+stale detail can be served for up to the 30 s TTL. JWTs cannot be revoked before they expire. No
+TLS anywhere. TUI flows were tested on a tcell simulation screen against the live backend; on the
+real console only start-up, login and Ctrl+C (checklist in `notes/test-log.md`).
 
-**Real defect (candidate D3, B).** *Symptom:* after Ctrl+L a release still reached that TUI's
-UDP port; Ctrl+C was fine. *Cause:* logout cancels the UDP client and then clears the JWT; the
-client read the token only when building `unsubscribe`, got an empty one, and the server kept the
-address for 90 s. *Fix:* `unsubscribe` reuses the token of the last `subscribe`. *Retest:* a unit
-test clears the token before cancelling; the UI logout test and the live log (`unsubscribe` right
-after logout) confirm it. Other candidates: D1 (DNS TXT delay, above) and D5 (TCP auth line without
-`\n` accepted after the timeout, which makes the TCP paragraph's "closed after 5 s" only partly
-true until fixed).
+**Contributions.**
 
-**Limitations (B).** No chat history; UDP alerts are not resent; TUI flows were tested on a
-simulation screen against the live backend, the real console only for start-up, login and Ctrl+C
-(checklist in `notes/test-log.md`); no TLS anywhere.
+- *A (Nguyễn Đăng Hoan):* configuration, `backend.db` schema and store, bcrypt + JWT auth and the
+  `RequireAuth`/`RequireAdmin` middleware, all REST handlers, the gRPC catalog client, the TCP sync hub,
+  the UDP notifier, the admin release path, the Redis cache, the gRPC fault-timing and concurrency
+  tests, `scripts/`, README, report sections 2 (HTTP, TCP, UDP, Redis) and 3, and the fixes for D1, D5
+  and a `-race` failure in `App.Stop`.
+- *B (Nguyen Thai Bao):* Catalog Service (repository, seed, gRPC server), the whole TUI with its four
+  network clients, the WebSocket hub, their tests and the live end-to-end test, report sections 1,
+  WebSocket and gRPC; found D1 and D5 while testing.
+- *Together:* the interface contracts in `notes/contracts.md`.
 
-**Contributions.** *B:* Catalog Service, the whole TUI with its four network clients, the WebSocket
-hub, their tests and the live end-to-end test, report sections 1, WebSocket and gRPC.
-*A:* _(A to write)_
+**AI-assisted work.** Every use of AI in the project:
 
-**AI-assisted work (B, full list in `notes/ai-log.md`).**
-1. *Corrected:* AI-written UI tests called `t.Fatalf` inside the tview event loop and hung when an
-   assertion failed; found with a goroutine dump, fixed by asserting outside the loop.
-2. *Caught by our test:* the AI's first UDP client caused D3.
-3. *Verification decision:* for D1 the AI first blamed a firewall prompt; we checked grpc-go logs
-   and timed the DNS query before accepting a cause, and measured both fixes.
+| AI tool | Part / files | What the AI did | What we checked or changed | Member |
+| --- | --- | --- | --- | --- |
+| Claude Code | Catalog Service: `internal/catalog`, `cmd/catalog` | wrote the repository, seed loader and gRPC server | contract test with A's client; 20 concurrent `UpdateChapters` never lower the count | B |
+| Claude Code | TUI: `internal/tui/**` | wrote the screens, the TCP/UDP/WebSocket clients and UI tests | `-race` runs; fixed hung tests, D3, D4 and a widget touched outside the event loop | B |
+| Claude Code | WebSocket hub: `internal/chat` | wrote the hub and the read/write goroutines | fixed a `defer` order deadlock in the client; killed-client test live | B |
+| Claude Code | fixes in `internal/tcpsync` (D5), `internal/api/catalog_client.go` (D1), `internal/tui` (`App.Stop`) | wrote the fixes and regression tests | each new test fails on the old code and passes on the new; full `go test -race ./...` | A |
+| Claude Code | `REPORT.md`, `README.md`, `notes/` | drafted and shortened text | every number checked against `notes/test-log.md`; claims checked against the code | A, B |
+
+Three meaningful interactions (full list in `notes/ai-log.md`):
+1. *Corrected (B).* AI-written UI tests called `t.Fatalf` inside the tview event loop; when an
+   assertion failed the event loop died and the test hung until the 10 min timeout. Found with a
+   goroutine dump (`-timeout 60s`); fixed by asserting outside the loop and giving the helper a 5 s
+   timeout.
+2. *Verification decision (B).* For D1 the AI first blamed a Windows firewall prompt. We did not
+   accept that without evidence: reproduced it three times, read the grpc-go resolver logs, timed the
+   DNS TXT query (~2.9 s) and measured both candidate fixes (3 ms and 10 ms) before A changed the code.
+3. *Verified before merging (A).* For D5 the AI proposed a custom split function. We accepted it only
+   after the new `TestScanLinesRequiresNewline` failed with `bufio.ScanLines` and passed with
+   `scanLines`, and the server log no longer showed a session for a client without `\n`.

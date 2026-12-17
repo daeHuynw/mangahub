@@ -8,7 +8,7 @@
 
 | Hạng mục | Chốt |
 | --- | --- |
-| Go module | `mangahub` (Go 1.25+) |
+| Go module | `mangahub` (Go 1.26+) |
 | Driver SQLite | `modernc.org/sqlite` (pure Go, không cần gcc) — tên driver `"sqlite"` |
 | JWT | HS256, TTL 24h, secret từ env `JWT_SECRET`; claims: `uid` (int64), `username`, `exp`, `iat`, `sub` |
 | Admin | Header `X-Admin-Key` khớp env `ADMIN_KEY` |
