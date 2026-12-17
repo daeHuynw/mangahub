@@ -12,7 +12,7 @@ TUI ──HTTP/JSON, TCP, UDP, WebSocket──► Backend (Gin) ──gRPC──
 
 ## Prerequisites
 
-- Go 1.25 or later (no C compiler needed: SQLite driver is `modernc.org/sqlite`)
+- Go 1.26 or later (no C compiler needed: SQLite driver is `modernc.org/sqlite`)
 - `curl` and `jq` for the scripts
 - Optional: Redis 6+ for the F07 cache
 - Only to regenerate gRPC stubs: `protoc`, `protoc-gen-go`, `protoc-gen-go-grpc` (`scripts/gen-proto.sh`).
@@ -21,13 +21,37 @@ TUI ──HTTP/JSON, TCP, UDP, WebSocket──► Backend (Gin) ──gRPC──
 ## Run (3 terminals + TUIs)
 
 ```bash
-go run ./cmd/catalog        # 1. gRPC catalog on :9092, seeds 30 manga on first start
+go run ./cmd/catalog        # 1. gRPC catalog on :9092, seeds 36 manga on first start
 go run ./cmd/backend        # 2. HTTP+WS :8080, TCP :9090, UDP :9091
 go run ./cmd/tui            # 3. one or more TUI windows
 ```
 
 Or `./scripts/demo.sh`: wipes old databases, starts catalog + backend, creates the demo
-accounts and prints the demo commands.
+accounts and prints the demo commands. On Windows:
+`powershell -ExecutionPolicy Bypass -File scripts/demo.ps1` (same steps; there is no SIGSTOP on
+Windows, so the frozen-catalog case is shown with the test instead).
+
+## Using the TUI
+
+Log in or register on the first screen (Tab moves, Enter confirms). After login the TUI opens a
+TCP session, subscribes to UDP alerts and opens the chat WebSocket; the header shows
+`sync on`, `alerts on`, `chat on`.
+
+| Key | Where | Action |
+| --- | --- | --- |
+| F2 | anywhere | Manga Browser (search, genre filter, details) |
+| F3 | anywhere | My Library |
+| F4 | anywhere | Discussion (room chat) |
+| F5 | anywhere | Notifications (new-chapter alerts) |
+| F6 | anywhere | Connection status / help |
+| `/` | browser | focus the search box |
+| `a` | browser | add the selected manga to the library |
+| Enter | library | edit chapter and status |
+| `+` / `-` | library | one chapter up / down |
+| `r` | library | reload from the backend |
+| `/join <room>` | discussion | switch room (or Enter on a room in the list) |
+| Ctrl+L | anywhere | log out (closes TCP, unsubscribes UDP, closes chat) |
+| Ctrl+C | anywhere | quit |
 
 ## Configuration
 
@@ -40,12 +64,14 @@ All settings are environment variables with defaults (see `.env.example`):
 | `UDP_ADDR` | `:9091` | backend (chapter alerts) |
 | `CATALOG_ADDR` | `127.0.0.1:9092` | backend → catalog |
 | `CATALOG_LISTEN` / `CATALOG_DB` | `:9092` / `catalog.db` | catalog |
+| `CATALOG_SEED` | empty = seed built into the binary | catalog (path to another seed JSON; a read error stops the catalog) |
 | `BACKEND_DB` | `backend.db` | backend |
 | `JWT_SECRET` | dev value | backend (HS256, tokens valid 24 h) |
 | `ADMIN_KEY` | `dev-admin-key` | backend (`X-Admin-Key` for releases) |
 | `REDIS_ADDR` | empty = cache off | backend |
 | `CATALOG_TIMEOUT` / `CACHE_TTL` | `2s` / `30s` | backend |
 | `MANGAHUB_HTTP` / `_TCP` / `_UDP` | `http://localhost:8080`, `localhost:9090`, `localhost:9091` | TUI |
+| `MANGAHUB_LOG` | `tui.log` | TUI (log file; the terminal is used by the UI) |
 
 ## Demo accounts
 
@@ -77,4 +103,5 @@ Results and measured fault timings: `notes/test-log.md`. API and message formats
   reconnects reloads the library over HTTP.
 - With Redis enabled, if invalidation fails (Redis down during a release) a stale detail can be
   served for at most the TTL (30 s).
+- Chat keeps no history: a TUI only sees messages sent while it is connected.
 - No HTTPS/TLS; intended for localhost demo.
