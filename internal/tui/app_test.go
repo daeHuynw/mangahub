@@ -646,3 +646,27 @@ func TestUI_QuickPlusDoesNotSendDuplicates(t *testing.T) {
 	}
 	t.Logf("5 presses -> PUTs %v", puts)
 }
+
+// The header drops detail from the right until it fits, so the help key is
+// still visible on an 80-column terminal, and the full key list comes back
+// when the terminal is wide again.
+func TestUI_HeaderFitsScreenWidth(t *testing.T) {
+	h := start(t)
+	h.login("alice", "secret123")
+	h.waitFor("logged in", func() bool { return h.a.loggedIn })
+
+	for _, tc := range []struct {
+		w, ht int
+		want  string
+	}{
+		{80, 24, "F6 help"},
+		{200, 40, "F6 Help Ctrl+L logout"},
+	} {
+		h.screen.SetSize(tc.w, tc.ht)
+		h.ui(func() { h.a.tv.ForceDraw() })
+		h.waitFor(fmt.Sprintf("header at %d columns", tc.w), func() bool {
+			txt := h.a.header.GetText(true)
+			return strings.Contains(txt, tc.want) && len([]rune(txt)) <= tc.w && strings.Contains(txt, "sync")
+		})
+	}
+}

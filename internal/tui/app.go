@@ -57,6 +57,8 @@ type App struct {
 	chat     chatState  // WebSocket discussion (event loop only)
 	done     chan struct{}
 	stopOnce sync.Once // Stop may be called more than once (tests do)
+
+	headerWidth int // screen width the header was last fitted to (event loop only)
 }
 
 // Option customises an App (used by tests to inject a simulation screen).
@@ -95,7 +97,7 @@ func New(cfg Config, opts ...Option) *App {
 		AddItem(a.header, 1, 0, false).
 		AddItem(a.pages, 0, 1, true).
 		AddItem(a.status, 1, 0, false)
-	a.tv.SetRoot(root, true).SetInputCapture(a.globalKeys)
+	a.tv.SetRoot(root, true).SetInputCapture(a.globalKeys).SetBeforeDrawFunc(a.fitHeader)
 	a.refreshHeader()
 	a.setStatus(statusInfo, "Log in or register. Tab moves between fields, Enter confirms, Ctrl+C quits.")
 
@@ -232,17 +234,44 @@ func (a *App) onLoggedIn(u client.User) {
 	a.browser.search("")
 }
 
+// refreshHeader writes the top line. Event loop only. It drops detail from
+// the right until the line fits the screen, so the help key stays visible on
+// an 80-column terminal.
 func (a *App) refreshHeader() {
 	who := "[gray]not logged in[-]"
 	if a.loggedIn {
 		who = "[green]" + tview.Escape(a.api.User().Username) + "[-]"
 	}
 	name, _ := a.pages.GetFrontPage()
-	keys := "[gray]Ctrl+C quit[-]"
-	if a.loggedIn {
-		keys = a.syncLabel() + " " + a.alertsLabel() + " " + a.chatLabel() + " | [gray]F2 Browse F3 Library F4 Chat F5 Alerts F6 Help Ctrl+L logout[-]"
+	if !a.loggedIn {
+		a.header.SetText(fmt.Sprintf(" [::b]MangaHub[::-] | %s | %s | [gray]Ctrl+C quit[-]", who, name))
+		return
 	}
-	a.header.SetText(fmt.Sprintf(" [::b]MangaHub[::-] | %s | %s | %s", who, name, keys))
+	conns := a.syncLabel() + ", " + a.alertsLabel() + ", " + a.chatLabel()
+	candidates := []string{
+		fmt.Sprintf(" [::b]MangaHub[::-] | %s | %s | %s | [gray]F2 Browse F3 Library F4 Chat F5 Alerts F6 Help Ctrl+L logout[-]", who, name, conns),
+		fmt.Sprintf(" [::b]MangaHub[::-] | %s | %s | %s | [gray]F2-F5 screens, F6 help, Ctrl+L logout[-]", who, name, conns),
+		fmt.Sprintf(" [::b]MangaHub[::-] | %s | %s | %s | [gray]F6 help[-]", who, name, conns),
+		fmt.Sprintf(" [::b]MangaHub[::-] | %s | %s | [gray]F6 help[-]", who, conns),
+	}
+	text := candidates[len(candidates)-1]
+	for _, c := range candidates {
+		if a.headerWidth == 0 || tview.TaggedStringWidth(c) <= a.headerWidth {
+			text = c
+			break
+		}
+	}
+	a.header.SetText(text)
+}
+
+// fitHeader runs before every draw: when the terminal width changes, the
+// header is rebuilt for the new width.
+func (a *App) fitHeader(screen tcell.Screen) bool {
+	if w, _ := screen.Size(); w != a.headerWidth {
+		a.headerWidth = w
+		a.refreshHeader()
+	}
+	return false
 }
 
 type statusLevel int
