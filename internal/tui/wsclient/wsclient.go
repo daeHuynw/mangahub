@@ -46,11 +46,12 @@ var (
 
 // Message is the wire format (same fields as internal/chat.Message).
 type Message struct {
-	Type string `json:"type"`
-	Room string `json:"room,omitempty"`
-	From string `json:"from,omitempty"`
-	Text string `json:"text,omitempty"`
-	At   string `json:"at,omitempty"`
+	Type     string    `json:"type"`
+	Room     string    `json:"room,omitempty"`
+	From     string    `json:"from,omitempty"`
+	Text     string    `json:"text,omitempty"`
+	At       string    `json:"at,omitempty"`
+	Messages []Message `json:"messages,omitempty"` // "history": the room's recent chat, oldest first
 }
 
 // Config for one chat client. Zero durations take the defaults.

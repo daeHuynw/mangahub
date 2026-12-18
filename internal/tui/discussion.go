@@ -64,9 +64,9 @@ func (a *App) onChatState(s wsclient.State, err error) {
 	a.chat.state = s
 	switch {
 	case s == wsclient.Disconnected && prev == wsclient.Connected:
-		a.discussion.note("[red]* connection lost, reconnecting...[-]")
+		a.discussion.note(noteRed + "connection lost, reconnecting...[-]")
 	case s == wsclient.Connected && prev != wsclient.Connecting:
-		a.discussion.note("[green]* reconnected[-]")
+		a.discussion.note(noteGreen + "reconnected[-]")
 	case s == wsclient.Rejected:
 		a.setStatus(statusErr, "Chat: the server rejected the token.")
 	}
@@ -108,6 +108,12 @@ func wsURL(httpBase string) string {
 var chatRoomRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 
 const maxHistory = 300 // lines kept per room
+
+// Prefixes of local connection notes (chat lines start with "[gray]").
+const (
+	noteRed   = "[red]* "
+	noteGreen = "[green]* "
+)
 
 // discussionView is the Discussion screen (F4): rooms on the left, the
 // current room's messages on the right, an input line at the bottom.
@@ -287,8 +293,11 @@ func (v *discussionView) receive(m wsclient.Message) {
 	at := clock(m.At)
 	var line string
 	switch m.Type {
+	case "history":
+		v.showHistory(room, m.Messages)
+		return
 	case "chat":
-		line = fmt.Sprintf("[gray]%s[-] [yellow]%s[-]: %s", at, tview.Escape(m.From), tview.Escape(m.Text))
+		line = chatLine(m)
 	case "system":
 		line = fmt.Sprintf("[gray]%s * %s[-]", at, tview.Escape(m.Text))
 	case "error":
@@ -301,6 +310,40 @@ func (v *discussionView) receive(m wsclient.Message) {
 	if _, known := v.history[room]; known && !v.inList(room) {
 		v.refreshRooms()
 	}
+}
+
+// showHistory replaces what the screen had for room with the server's recent
+// messages. The server sends them on every connect and join, so replacing
+// (not appending) shows each message once after a reconnect or a rejoin, and
+// fills in what was said while the user was elsewhere.
+func (v *discussionView) showHistory(room string, msgs []wsclient.Message) {
+	lines := make([]string, 0, len(msgs)+1)
+	for _, m := range msgs {
+		lines = append(lines, chatLine(m))
+	}
+	lines = append(lines, fmt.Sprintf("[gray]--- %d earlier messages ---[-]", len(msgs)))
+	// Keep the latest connection notes ("connection lost", "reconnected"):
+	// they arrive just before the history that a reconnect brings.
+	var notes []string
+	for _, l := range v.history[room] {
+		if strings.HasPrefix(l, noteRed) || strings.HasPrefix(l, noteGreen) {
+			notes = append(notes, l)
+		}
+	}
+	if len(notes) > 2 {
+		notes = notes[len(notes)-2:]
+	}
+	v.history[room] = append(lines, notes...)
+	if !v.inList(room) {
+		v.refreshRooms()
+	}
+	if room == v.currentRoom() {
+		v.render()
+	}
+}
+
+func chatLine(m wsclient.Message) string {
+	return fmt.Sprintf("[gray]%s[-] [yellow]%s[-]: %s", clock(m.At), tview.Escape(m.From), tview.Escape(m.Text))
 }
 
 // note adds a local line (connection changes) to the current room.

@@ -103,5 +103,6 @@ Results and measured fault timings: `notes/test-log.md`. API and message formats
   reconnects reloads the library over HTTP.
 - With Redis enabled, if invalidation fails (Redis down during a release) a stale detail can be
   served for at most the TTL (30 s).
-- Chat keeps no history: a TUI only sees messages sent while it is connected.
+- Chat history lives in the backend's memory: the last 50 messages per room (at most 200 rooms)
+  are lost when the backend restarts.
 - No HTTPS/TLS; intended for localhost demo.

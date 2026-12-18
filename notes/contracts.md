@@ -107,6 +107,7 @@ The TUI ignores `progress_updated` when `version` ≤ the version it already sho
 | C → S | `{"type":"join","room":"one-piece"}` | Switch room (leaves the old one). Default on connect: `general` |
 | C → S | `{"type":"chat","room":"general","text":"..."}` | `text` 1–500 characters; the server ignores any `from` sent by the client |
 | S → C | `{"type":"chat","room":"general","from":"alice","text":"...","at":"<RFC3339>"}` | |
+| S → C | `{"type":"history","room":"general","messages":[<chat>, ...]}` | On connect and on every join, before `joined`: the room's last 50 chat messages, oldest first. Not sent for a room with none. Kept in memory only (lost on restart, at most 200 rooms) |
 | S → C | `{"type":"system","room":"general","text":"bob joined"}` | joined / left |
 | S → C | `{"type":"error","text":"you are not in room general"}` | Sent to a room that is not the current one |
 
