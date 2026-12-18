@@ -142,3 +142,49 @@ func TestUI_DiscussionRoomListFromLibrary(t *testing.T) {
 			strings.Contains(h.chatText(), "alice joined")
 	})
 }
+
+// Bob logs in after Alice talked: the Discussion screen shows her earlier
+// line (sent by the server as room history), then a divider.
+func TestUI_DiscussionShowsHistory(t *testing.T) {
+	alice := start(t)
+	alice.login("alice", "secret123")
+	alice.waitFor("chat connected", func() bool { return alice.a.chat.state == wsclient.Connected })
+	alice.key(tcell.KeyF4)
+	alice.waitFor("page", func() bool { p, _ := alice.a.pages.GetFrontPage(); return p == pageChat })
+	alice.say("said before bob came")
+	alice.waitFor("own line", func() bool { return strings.Contains(alice.chatText(), "alice: said before bob came") })
+
+	bob := alice.another()
+	bob.login("bob", "secret123")
+	bob.waitFor("chat connected", func() bool { return bob.a.chat.state == wsclient.Connected })
+	bob.key(tcell.KeyF4)
+	bob.waitFor("history shown", func() bool {
+		text := bob.chatText()
+		i, j := strings.Index(text, "alice: said before bob came"), strings.Index(text, "earlier messages")
+		return i >= 0 && j > i && strings.Contains(text[j:], "bob joined")
+	})
+}
+
+// History for a room replaces what the screen had for it, so a reconnect or
+// a rejoin shows each message once and fills what was missed meanwhile.
+func TestUI_HistoryReplacesLocalLines(t *testing.T) {
+	h := start(t)
+	h.login("alice", "secret123")
+	h.waitFor("chat connected", func() bool { return h.a.chat.state == wsclient.Connected })
+	at := "2026-12-18T09:00:00Z"
+	h.ui(func() {
+		v := h.a.discussion
+		v.receive(wsclient.Message{Type: "chat", Room: "general", From: "bob", Text: "first", At: at})
+		v.note(noteGreen + "reconnected[-]")
+		v.receive(wsclient.Message{Type: "history", Room: "general", Messages: []wsclient.Message{
+			{Type: "chat", Room: "general", From: "bob", Text: "first", At: at},
+			{Type: "chat", Room: "general", From: "bob", Text: "missed while away", At: at},
+		}})
+	})
+	var text string
+	h.ui(func() { text = h.chatText() })
+	if strings.Count(text, "bob: first") != 1 || !strings.Contains(text, "bob: missed while away") ||
+		!strings.HasSuffix(strings.TrimSpace(text), "* reconnected") {
+		t.Fatalf("after history the screen shows:\n%s", text)
+	}
+}

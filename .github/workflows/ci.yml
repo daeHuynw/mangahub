@@ -1,0 +1,40 @@
+# Runs on every push to main and every pull request: formatting, build
+# (Linux and a Windows cross-build), vet, and the whole test suite under the
+# race detector. Live tests (MANGAHUB_E2E_*) skip themselves here; Redis and
+# SQLite need no service (miniredis and pure-Go modernc.org/sqlite).
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: fmt, vet, test -race
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "run gofmt -w on:"; echo "$unformatted"; exit 1; fi
+      - name: build
+        run: go build ./...
+      - name: build for Windows
+        run: GOOS=windows GOARCH=amd64 go build ./...
+      - name: vet
+        run: go vet ./...
+      - name: test
+        run: go test -race -count=1 ./...

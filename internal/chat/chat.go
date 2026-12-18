@@ -9,6 +9,9 @@
 //     writes), fed by a buffered channel
 //   - a client that cannot keep up (buffer full) is dropped instead of
 //     blocking the hub for everyone else
+//   - the hub keeps the last HistorySize chat messages of each room in memory
+//     and sends them as one "history" message to whoever enters the room
+//     (lost when the backend restarts; at most maxHistoryRooms rooms)
 //
 // The JWT is checked before the upgrade (bad token → 401 JSON, no socket).
 // The sender name always comes from the token; a "from" sent by the client is
@@ -39,6 +42,9 @@ const DefaultRoom = "general"
 // MaxText is the longest chat text accepted, in characters.
 const MaxText = 500
 
+// HistorySize is how many recent chat messages a room keeps for newcomers.
+const HistorySize = 50
+
 const (
 	writeWait  = 10 * time.Second
 	sendBuffer = 32
@@ -63,11 +69,18 @@ func JWTVerifier(m *auth.Manager) Verifier {
 
 // Message is the wire format in both directions.
 type Message struct {
-	Type string `json:"type"`           // join | chat | system | error
-	Room string `json:"room,omitempty"` // target or source room
-	From string `json:"from,omitempty"` // set by the server only
-	Text string `json:"text,omitempty"`
-	At   string `json:"at,omitempty"` // RFC3339, set by the server
+	Type     string    `json:"type"`           // join | chat | history | system | error
+	Room     string    `json:"room,omitempty"` // target or source room
+	From     string    `json:"from,omitempty"` // set by the server only
+	Text     string    `json:"text,omitempty"`
+	At       string    `json:"at,omitempty"`       // RFC3339, set by the server
+	Messages []Message `json:"messages,omitempty"` // history only: chat messages, oldest first
+}
+
+// roomHistory is one room's recent chat messages. Hub goroutine only.
+type roomHistory struct {
+	msgs []Message
+	seq  uint64 // when the room last got a message; the lowest is evicted first
 }
 
 type client struct {
@@ -96,6 +109,8 @@ type Server struct {
 
 	pongWait   time.Duration // no pong (or message) for this long → connection is dead
 	pingPeriod time.Duration // must be shorter than pongWait
+
+	maxHistoryRooms int // rooms whose history is kept; the quietest is forgotten first
 }
 
 // New starts the hub goroutine.
@@ -110,6 +125,8 @@ func New(verify Verifier) *Server {
 		done:       make(chan struct{}),
 		pongWait:   60 * time.Second,
 		pingPeriod: 50 * time.Second,
+
+		maxHistoryRooms: 200,
 	}
 	go s.run()
 	return s
@@ -168,6 +185,8 @@ func (s *Server) Handler() gin.HandlerFunc {
 
 func (s *Server) run() {
 	rooms := map[string]map[*client]bool{}
+	history := map[string]*roomHistory{}
+	var seq uint64
 
 	add := func(c *client, room string) {
 		if rooms[room] == nil {
@@ -209,6 +228,39 @@ func (s *Server) run() {
 	system := func(room, text string) Message {
 		return Message{Type: "system", Room: room, Text: text, At: now()}
 	}
+	remember := func(m Message) {
+		seq++
+		h := history[m.Room]
+		if h == nil {
+			if len(history) >= s.maxHistoryRooms {
+				var oldest string
+				for room, rh := range history {
+					if oldest == "" || rh.seq < history[oldest].seq {
+						oldest = room
+					}
+				}
+				delete(history, oldest)
+			}
+			h = &roomHistory{}
+			history[m.Room] = h
+		}
+		h.msgs = append(h.msgs, m)
+		if len(h.msgs) > HistorySize {
+			// Copy so the backing array does not keep growing.
+			h.msgs = append([]Message(nil), h.msgs[len(h.msgs)-HistorySize:]...)
+		}
+		h.seq = seq
+	}
+	// enter puts c in room: its history first (if any), then "joined" to all.
+	enter := func(c *client, room string) {
+		add(c, room)
+		if h := history[room]; h != nil && len(h.msgs) > 0 {
+			sendTo(c, Message{Type: "history", Room: room, Messages: append([]Message(nil), h.msgs...)})
+		}
+		if _, still := rooms[room][c]; still { // sendTo may have dropped a slow client
+			broadcast(room, system(room, c.name+" joined"))
+		}
+	}
 
 	for {
 		select {
@@ -221,8 +273,7 @@ func (s *Server) run() {
 			return
 
 		case c := <-s.register:
-			add(c, DefaultRoom)
-			broadcast(DefaultRoom, system(DefaultRoom, c.name+" joined"))
+			enter(c, DefaultRoom)
 			log.Printf("chat: %s connected (%s: %d)", c.name, DefaultRoom, len(rooms[DefaultRoom]))
 
 		case c := <-s.unregister:
@@ -251,8 +302,7 @@ func (s *Server) run() {
 				old := c.room
 				remove(c)
 				broadcast(old, system(old, c.name+" left"))
-				add(c, room)
-				broadcast(room, system(room, c.name+" joined"))
+				enter(c, room)
 			case "chat":
 				if m.Room != "" && m.Room != c.room {
 					sendTo(c, Message{Type: "error", Text: "you are not in room " + m.Room})
@@ -263,7 +313,9 @@ func (s *Server) run() {
 					sendTo(c, Message{Type: "error", Text: "text must be 1-500 characters"})
 					continue
 				}
-				broadcast(c.room, Message{Type: "chat", Room: c.room, From: c.name, Text: text, At: now()})
+				msg := Message{Type: "chat", Room: c.room, From: c.name, Text: text, At: now()}
+				remember(msg)
+				broadcast(c.room, msg)
 			default:
 				sendTo(c, Message{Type: "error", Text: "unknown message type " + m.Type})
 			}
