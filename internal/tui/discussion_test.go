@@ -171,6 +171,9 @@ func TestUI_HistoryReplacesLocalLines(t *testing.T) {
 	h := start(t)
 	h.login("alice", "secret123")
 	h.waitFor("chat connected", func() bool { return h.a.chat.state == wsclient.Connected })
+	// The live server sends "alice joined" on its own schedule; wait for it so
+	// it cannot land in the middle of the lines injected below.
+	h.waitFor("own join line", func() bool { return strings.Contains(h.chatText(), "alice joined") })
 	at := "2026-12-18T09:00:00Z"
 	h.ui(func() {
 		v := h.a.discussion
@@ -183,8 +186,9 @@ func TestUI_HistoryReplacesLocalLines(t *testing.T) {
 	})
 	var text string
 	h.ui(func() { text = h.chatText() })
+	divider, note := strings.Index(text, "earlier messages"), strings.Index(text, "* reconnected")
 	if strings.Count(text, "bob: first") != 1 || !strings.Contains(text, "bob: missed while away") ||
-		!strings.HasSuffix(strings.TrimSpace(text), "* reconnected") {
+		divider < 0 || note < divider {
 		t.Fatalf("after history the screen shows:\n%s", text)
 	}
 }
